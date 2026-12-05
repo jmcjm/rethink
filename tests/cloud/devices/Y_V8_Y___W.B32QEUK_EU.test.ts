@@ -64,6 +64,9 @@ const WRITE_F026_MIXED = 'AA16F02607030902010000000000030000000000BABB'
 const WRITE_F025_MIXED = 'AA18F02503150703090201000000000000000000000050BB'
 // the same two with the soil level at Intensive (0x04) in place of the default Normal (0x03)
 const WRITE_F025_MIXED_INTENSIVE = 'AA18F02503150704090201000000000000000000000053BB'
+// Mixed with steam (0x80) and pre-wash (0x40): F025 options at inner[13], F026 at inner[11]
+const WRITE_F025_MIXED_STEAM_PREWASH = 'AA18F0250315070309020100000000C000000000000090BB'
+const WRITE_F026_MIXED_STEAM_PREWASH = 'AA16F026070309020100000000C0030000000000FABB'
 const WRITE_F026_MIXED_INTENSIVE = 'AA16F02607040902010000000000030000000000A5BB'
 
 function makeDevice() {
@@ -105,6 +108,10 @@ describe(MODEL_ID, () => {
             'stage_temp',
             'stage_rinse',
             'stage_soil',
+            'stage_steam',
+            'stage_turbo_wash',
+            'stage_pre_wash',
+            'stage_medic_rinse',
             'stage_delay',
             'set_program',
             'start_program',
@@ -444,6 +451,32 @@ describe(MODEL_ID, () => {
         dev.setProperty('start_program', '')
         assert.equal(hex(thinq.outbox[0]), WRITE_F025_MIXED_INTENSIVE)
         assert.equal(hex(thinq.outbox[1]), WRITE_F026_MIXED_INTENSIVE)
+    })
+
+    test('staged option switches start out OFF', () => {
+        const { ha, dev } = makeDevice()
+        dev.start()
+        const props = ha.devices[DEVICE_ID].properties
+        for (const k of ['steam', 'turbo_wash', 'pre_wash', 'medic_rinse']) assert.equal(props[`stage_${k}`], 'OFF')
+    })
+
+    test('staged options go into F025 inner[13] and F026 inner[11]', () => {
+        const { ha, thinq, dev } = makeDevice()
+        thinq.resetRecorder()
+        dev.setProperty('stage_program', 'Mixed')
+        dev.setProperty('stage_spin', '1200')
+        dev.setProperty('stage_temp', '20')
+        dev.setProperty('stage_steam', 'ON')
+        dev.setProperty('stage_pre_wash', 'ON')
+        dev.setProperty('stage_turbo_wash', 'ON')
+        dev.setProperty('stage_turbo_wash', 'OFF')
+        assert.equal(thinq.outbox.length, 0)
+        assert.equal(ha.devices[DEVICE_ID].properties.stage_steam, 'ON')
+        assert.equal(ha.devices[DEVICE_ID].properties.stage_turbo_wash, 'OFF')
+        dev.setProperty('set_program', '')
+        dev.setProperty('start_program', '')
+        assert.equal(hex(thinq.outbox[0]), WRITE_F025_MIXED_STEAM_PREWASH)
+        assert.equal(hex(thinq.outbox[1]), WRITE_F026_MIXED_STEAM_PREWASH)
     })
 
     test('set/start buttons do nothing when no program is staged', () => {

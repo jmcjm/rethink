@@ -116,6 +116,16 @@ const SOIL_NORMAL = 0x03
 // What HA offers for the staged soil level: every SOIL_LEVELS label but 'Not selected'
 const STAGE_SOIL_OPTIONS = SOIL_LEVELS.options.filter((o) => o !== 'Not selected')
 
+// Programme options HA can stage, as bits of the options byte: F025 inner[13], F026 inner[11]
+// and flags1 of the status record share the layout (upstream confirmed F026 steam from the app).
+const STAGE_OPTIONS = {
+    steam: { bit: 0x80, name: 'Steam', icon: 'mdi:kettle-steam' },
+    turbo_wash: { bit: 0x01, name: 'TurboWash', icon: 'mdi:weather-windy' },
+    pre_wash: { bit: 0x40, name: 'Pre-wash', icon: 'mdi:water-plus' },
+    medic_rinse: { bit: 0x10, name: 'Medic rinse', icon: 'mdi:hospital-box' },
+} as const
+type StageOption = keyof typeof STAGE_OPTIONS
+
 export interface F025Params {
     program_id: number
     spin: number
@@ -152,6 +162,7 @@ export interface F026Params {
     temp: number
     rinse: number
     soil?: number // inner[3], soilWash as in F025
+    options?: number // inner[11], the option bits of F025's inner[13]
     // Hours until cycle END, 0-19, at inner[8].
     delay?: number
 }
@@ -170,6 +181,7 @@ export function buildF026Start(p: F026Params): Buffer {
     buf[5] = p.temp
     buf[6] = p.rinse
     buf[8] = p.delay ?? 0
+    buf[11] = p.options ?? 0
     buf[12] = 0x03
     return buf
 }
@@ -506,6 +518,19 @@ export default class Device extends AABBDevice {
                         icon: 'mdi:liquid-spot',
                         options: STAGE_SOIL_OPTIONS,
                     },
+                    ...Object.fromEntries(
+                        Object.entries(STAGE_OPTIONS).map(([key, o]) => [
+                            `stage_${key}`,
+                            {
+                                platform: 'switch',
+                                unique_id: `$deviceid-stage_${key}`,
+                                state_topic: `$this/stage_${key}`,
+                                command_topic: `$this/stage_${key}/set`,
+                                name: `Staged: ${o.name}`,
+                                icon: o.icon,
+                            },
+                        ]),
+                    ),
                     stage_delay: {
                         platform: 'number',
                         unique_id: '$deviceid-stage_delay',
@@ -581,9 +606,15 @@ export default class Device extends AABBDevice {
         delay?: number
     } = {}
 
+    private stagedOptions = new Set<StageOption>()
+
     start() {
         // this is only *slightly* different to the init string for the fridge
         this.send(Buffer.from('F0ED1121010000001800', 'hex'))
+        // the switches have no state until one is published; nothing is staged yet
+        for (const key of Object.keys(STAGE_OPTIONS)) {
+            this.publishProperty(`stage_${key}`, this.stagedOptions.has(key as StageOption) ? 'ON' : 'OFF')
+        }
     }
 
     processAABB(buf: Buffer) {
@@ -745,6 +776,7 @@ export default class Device extends AABBDevice {
             temp: this.tempNameToByte(s.temp ?? 'Cold'),
             rinse: s.rinse === 'Rinse+' ? 0x02 : 0x01,
             soil: SOIL_LEVELS.unmap(s.soil ?? 'Normal') ?? SOIL_NORMAL,
+            options: [...this.stagedOptions].reduce((acc, k) => acc | STAGE_OPTIONS[k].bit, 0),
             cc: s.cc ? parseInt(s.cc, 16) : 0,
         }
     }
@@ -789,6 +821,13 @@ export default class Device extends AABBDevice {
 
         // staged values — cache and echo to the state topic so the HA UI reflects the selection
         if (prop.startsWith('stage_')) {
+            const option = prop.slice('stage_'.length)
+            if (option in STAGE_OPTIONS) {
+                if (mqttValue === 'ON') this.stagedOptions.add(option as StageOption)
+                else this.stagedOptions.delete(option as StageOption)
+                this.HA.publishProperty(this.id, prop, mqttValue === 'ON' ? 'ON' : 'OFF')
+                return
+            }
             const key = prop.slice('stage_'.length) as keyof typeof this.staged
             if (key === 'delay') this.staged.delay = Number(mqttValue)
             else this.staged[key] = mqttValue
@@ -798,7 +837,7 @@ export default class Device extends AABBDevice {
 
         if (prop === 'set_program') {
             const params = this.stagedParams()
-            if (params) this.send(buildF025Set(params))
+            if (params) this.send(buildF025Set({ ...params, flags_byte: 'options' in params ? params.options : 0 }))
             return
         }
         if (prop === 'start_program') {
