@@ -4,7 +4,7 @@ import { type Connection } from '../homeassistant'
 import { type Metadata } from '../thinq'
 import { allowExtendedType } from '@/util/casting'
 import AABBDevice from './aabb_device'
-import { ERRORS } from './washer_common'
+import { ERRORS, SOIL_LEVELS } from './washer_common'
 import log from '@/util/logging'
 
 // LG Y_V8_Y___W.B32QEUK front-load washer (EU unit), registered in place of the upstream handler
@@ -255,6 +255,13 @@ export default class Device extends AABBDevice {
                         state_topic: '$this/spin',
                         name: 'Spin',
                         icon: 'mdi:autorenew',
+                    },
+                    soil: {
+                        platform: 'sensor',
+                        unique_id: '$deviceid-soil',
+                        state_topic: '$this/soil',
+                        name: 'Soil level',
+                        icon: 'mdi:liquid-spot',
                     },
                     cycles: {
                         platform: 'sensor',
@@ -600,6 +607,7 @@ export default class Device extends AABBDevice {
         const time_initial = buf[18] * 60 + buf[19]
         const course = buf[20]
         const error = buf[21]
+        const soil = buf[22] // soilWash; the dial sets it per course, Drum Clean reads Normal
         const spin = buf[23]
         const temp = buf[24]
         const flags1 = buf[29] // 01=turboWash 02=creaseCare 04=steamSoftener 08=ecoHybrid 10=medicRinse 20=rinseSpin 40=preWash 80=steam
@@ -616,6 +624,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('course', course ? (COURSES[course] ?? `unknown (0x${course.toString(16)})`) : 'None')
         this.publishProperty('spin', spin === 0xff ? 'max' : spin === 0 ? 'Not selected' : (SPIN_RPM[spin] ?? spin))
         this.publishProperty('temp', TEMP_NAMES[temp] ?? `unknown (0x${temp.toString(16)})`)
+        this.publishProperty('soil', SOIL_LEVELS.map(soil) ?? `unknown (0x${soil.toString(16)})`)
         this.publishProperty('cycles', cycles)
         this.publishProperty('remote_start', flags2 & 0x02 ? 'ON' : 'OFF')
         this.publishProperty('door_lock', !(flags2 & 0x40) ? 'ON' : 'OFF') // inverted logic, off=locked

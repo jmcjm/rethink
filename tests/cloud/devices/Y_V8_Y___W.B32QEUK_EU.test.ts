@@ -36,6 +36,10 @@ const SAMPLE_POWER_OFF = buf(
 const SAMPLE_AI_WASH_DETECTING = buf(
     'AAFF200A003900B0CC00010AE20027000004003800383A000309020100000000022100010100030047000004000052000000000000007AC5BB',
 )
+// EU unit, 0xec pair: Bedding replaced by Drum Clean (60°C, no spin) turned on the dial, 2026-12-05
+const SAMPLE_DRUM_CLEAN_PAIR = buf(
+    'AAFF200A006000F907000100EC004E000001012101210500030701010000000000000001000039000000000300000000000000000000000001010C010C1200030106010000000000000003000039000000000200000000000000000000A5CBBB',
+)
 // 65-byte model info packet
 const SAMPLE_MODEL_INFO = buf(
     'AAFF200A004100ACF2000201030006100D0102100101050025595F56385F595F5F5F572E4233325145554B00000102C5B827EB06070000000000000000002540BB',
@@ -82,6 +86,7 @@ describe(MODEL_ID, () => {
             'course',
             'temp',
             'spin',
+            'soil',
             'cycles',
             'remote_start',
             'door_lock',
@@ -123,6 +128,16 @@ describe(MODEL_ID, () => {
         assert.equal(props.remote_start, 'OFF')
         assert.equal(props.door_lock, 'ON') // unlocked, the inverted convention
         assert.equal(props.child_lock, 'OFF')
+        assert.equal(props.soil, 'Not selected') // inner[22] = 0x00
+    })
+
+    test('soil level is read from inner[22]', () => {
+        const { ha, thinq } = makeDevice()
+        thinq.emit('data', SAMPLE_DRUM_CLEAN_PAIR)
+        const props = ha.devices[DEVICE_ID].properties
+        assert.equal(props.course, 'Drum Clean')
+        assert.equal(props.temp, '60')
+        assert.equal(props.soil, 'Normal') // 0x03
     })
 
     test('a 0xec pair updates the state from its second record', () => {
