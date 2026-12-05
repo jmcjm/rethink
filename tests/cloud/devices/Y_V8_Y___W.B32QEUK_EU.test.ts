@@ -62,6 +62,9 @@ const WRITE_START = 'AA09F02405010098BB'
 // start of Mixed at 1200 rpm / 20°C, with the F026 layout confirmed on the unit
 const WRITE_F026_MIXED = 'AA16F02607030902010000000000030000000000BABB'
 const WRITE_F025_MIXED = 'AA18F02503150703090201000000000000000000000050BB'
+// the same two with the soil level at Intensive (0x04) in place of the default Normal (0x03)
+const WRITE_F025_MIXED_INTENSIVE = 'AA18F02503150704090201000000000000000000000053BB'
+const WRITE_F026_MIXED_INTENSIVE = 'AA16F02607040902010000000000030000000000A5BB'
 
 function makeDevice() {
     const ha = new MockHAConnection()
@@ -101,6 +104,7 @@ describe(MODEL_ID, () => {
             'stage_spin',
             'stage_temp',
             'stage_rinse',
+            'stage_soil',
             'stage_delay',
             'set_program',
             'start_program',
@@ -425,6 +429,21 @@ describe(MODEL_ID, () => {
         dev.setProperty('stage_temp', '20')
         dev.setProperty('set_program', '')
         assert.equal(hex(thinq.outbox[0]), WRITE_F025_MIXED)
+    })
+
+    test('staged soil level goes into F025 and F026', () => {
+        const { ha, thinq, dev } = makeDevice()
+        thinq.resetRecorder()
+        dev.setProperty('stage_program', 'Mixed')
+        dev.setProperty('stage_spin', '1200')
+        dev.setProperty('stage_temp', '20')
+        dev.setProperty('stage_soil', 'Intensive')
+        assert.equal(thinq.outbox.length, 0)
+        assert.equal(ha.devices[DEVICE_ID].properties.stage_soil, 'Intensive')
+        dev.setProperty('set_program', '')
+        dev.setProperty('start_program', '')
+        assert.equal(hex(thinq.outbox[0]), WRITE_F025_MIXED_INTENSIVE)
+        assert.equal(hex(thinq.outbox[1]), WRITE_F026_MIXED_INTENSIVE)
     })
 
     test('set/start buttons do nothing when no program is staged', () => {

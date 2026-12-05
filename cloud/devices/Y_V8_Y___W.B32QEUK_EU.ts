@@ -110,18 +110,25 @@ const SPIN_MAX_RPM = '1400'
 // The start only takes effect once the washer has acted on the set command before it.
 const SPIN_START_DELAY_MS = 1000
 
+// soilWash code of Normal, what the dial sets for most courses and the app sends by default
+const SOIL_NORMAL = 0x03
+
+// What HA offers for the staged soil level: every SOIL_LEVELS label but 'Not selected'
+const STAGE_SOIL_OPTIONS = SOIL_LEVELS.options.filter((o) => o !== 'Not selected')
+
 export interface F025Params {
     program_id: number
     spin: number
     temp: number
     rinse: number
+    soil?: number // inner[5], soilWash (SOIL_LEVELS); Normal when left out
     flags_byte?: number // inner[13]: 01=turboWash 10=medicRinse 40=preWash 80=steam
     secondary?: number // inner[14]: secondary program parameter, preserve the byte the app emits
     cc?: number // inner[16]: downloadable course id
 }
 
 // F025 "set program without starting", 20-byte inner payload:
-// F0 25 03 15 [program] 03 [spin] [temp] [rinse] 00*4 [flags] [secondary] 00 [cc] 00 00 00
+// F0 25 03 15 [program] [soil] [spin] [temp] [rinse] 00*4 [flags] [secondary] 00 [cc] 00 00 00
 export function buildF025Set(p: F025Params): Buffer {
     const buf = Buffer.alloc(20)
     buf[0] = 0xf0
@@ -129,7 +136,7 @@ export function buildF025Set(p: F025Params): Buffer {
     buf[2] = 0x03
     buf[3] = 0x15
     buf[4] = p.program_id
-    buf[5] = 0x03
+    buf[5] = p.soil ?? SOIL_NORMAL
     buf[6] = p.spin
     buf[7] = p.temp
     buf[8] = p.rinse
@@ -144,6 +151,7 @@ export interface F026Params {
     spin: number
     temp: number
     rinse: number
+    soil?: number // inner[3], soilWash as in F025
     // Hours until cycle END, 0-19, at inner[8].
     delay?: number
 }
@@ -157,7 +165,7 @@ export function buildF026Start(p: F026Params): Buffer {
     buf[0] = 0xf0
     buf[1] = 0x26
     buf[2] = p.program_id
-    buf[3] = 0x03
+    buf[3] = p.soil ?? SOIL_NORMAL
     buf[4] = p.spin
     buf[5] = p.temp
     buf[6] = p.rinse
@@ -489,6 +497,15 @@ export default class Device extends AABBDevice {
                         icon: 'mdi:water-sync',
                         options: ['Normal', 'Rinse+'],
                     },
+                    stage_soil: {
+                        platform: 'select',
+                        unique_id: '$deviceid-stage_soil',
+                        state_topic: '$this/stage_soil',
+                        command_topic: '$this/stage_soil/set',
+                        name: 'Staged: Soil level',
+                        icon: 'mdi:liquid-spot',
+                        options: STAGE_SOIL_OPTIONS,
+                    },
                     stage_delay: {
                         platform: 'number',
                         unique_id: '$deviceid-stage_delay',
@@ -559,6 +576,7 @@ export default class Device extends AABBDevice {
         spin?: string
         temp?: string
         rinse?: string
+        soil?: string
         cc?: string
         delay?: number
     } = {}
@@ -726,6 +744,7 @@ export default class Device extends AABBDevice {
             spin: this.spinNameToByte(s.spin ?? '1000'),
             temp: this.tempNameToByte(s.temp ?? 'Cold'),
             rinse: s.rinse === 'Rinse+' ? 0x02 : 0x01,
+            soil: SOIL_LEVELS.unmap(s.soil ?? 'Normal') ?? SOIL_NORMAL,
             cc: s.cc ? parseInt(s.cc, 16) : 0,
         }
     }
