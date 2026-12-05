@@ -116,6 +116,9 @@ const SOIL_NORMAL = 0x03
 // What HA offers for the staged soil level: every SOIL_LEVELS label but 'Not selected'
 const STAGE_SOIL_OPTIONS = SOIL_LEVELS.options.filter((o) => o !== 'Not selected')
 
+// What a set or start sends for a staged value HA has not picked since the bridge started
+const STAGE_DEFAULTS = { spin: '1000', temp: 'Cold', rinse: 'Normal', soil: 'Normal' } as const
+
 // Programme options HA can stage, as bits of the options byte: F025 inner[13], F026 inner[11]
 // and flags1 of the status record share the layout (upstream confirmed F026 steam from the app).
 const STAGE_OPTIONS = {
@@ -611,7 +614,17 @@ export default class Device extends AABBDevice {
     start() {
         // this is only *slightly* different to the init string for the fridge
         this.send(Buffer.from('F0ED1121010000001800', 'hex'))
-        // the switches have no state until one is published; nothing is staged yet
+        // The staged values live only in this instance, so a restart forgets them while HA keeps
+        // showing the retained selections from before it - and set/start then send nothing, as no
+        // program is staged. Publish what is actually held: no program, the defaults for the rest.
+        const s = this.staged
+        this.publishProperty('stage_program', s.program)
+        this.publishProperty('stage_spin', s.spin ?? STAGE_DEFAULTS.spin)
+        this.publishProperty('stage_temp', s.temp ?? STAGE_DEFAULTS.temp)
+        this.publishProperty('stage_rinse', s.rinse ?? STAGE_DEFAULTS.rinse)
+        this.publishProperty('stage_soil', s.soil ?? STAGE_DEFAULTS.soil)
+        this.publishProperty('stage_delay', s.delay ?? 0)
+        this.publishProperty('stage_cc', s.cc ?? '')
         for (const key of Object.keys(STAGE_OPTIONS)) {
             this.publishProperty(`stage_${key}`, this.stagedOptions.has(key as StageOption) ? 'ON' : 'OFF')
         }
@@ -772,10 +785,10 @@ export default class Device extends AABBDevice {
         if (program_id === SPIN_ONLY_COURSE) return this.spinParams()
         return {
             program_id,
-            spin: this.spinNameToByte(s.spin ?? '1000'),
-            temp: this.tempNameToByte(s.temp ?? 'Cold'),
-            rinse: s.rinse === 'Rinse+' ? 0x02 : 0x01,
-            soil: SOIL_LEVELS.unmap(s.soil ?? 'Normal') ?? SOIL_NORMAL,
+            spin: this.spinNameToByte(s.spin ?? STAGE_DEFAULTS.spin),
+            temp: this.tempNameToByte(s.temp ?? STAGE_DEFAULTS.temp),
+            rinse: (s.rinse ?? STAGE_DEFAULTS.rinse) === 'Rinse+' ? 0x02 : 0x01,
+            soil: SOIL_LEVELS.unmap(s.soil ?? STAGE_DEFAULTS.soil) ?? SOIL_NORMAL,
             options: [...this.stagedOptions].reduce((acc, k) => acc | STAGE_OPTIONS[k].bit, 0),
             cc: s.cc ? parseInt(s.cc, 16) : 0,
         }
@@ -837,11 +850,13 @@ export default class Device extends AABBDevice {
 
         if (prop === 'set_program') {
             const params = this.stagedParams()
+            if (!params) log('status', 'B32QEUK set_program ignored: no program staged')
             if (params) this.send(buildF025Set({ ...params, flags_byte: 'options' in params ? params.options : 0 }))
             return
         }
         if (prop === 'start_program') {
             const params = this.stagedParams()
+            if (!params) log('status', 'B32QEUK start_program ignored: no program staged')
             if (params?.program_id === SPIN_ONLY_COURSE) this.runSpin()
             else if (params) this.send(buildF026Start({ ...params, delay: this.staged.delay ?? 0 }))
             return

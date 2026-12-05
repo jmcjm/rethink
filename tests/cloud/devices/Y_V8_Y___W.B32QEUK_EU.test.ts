@@ -453,6 +453,20 @@ describe(MODEL_ID, () => {
         assert.equal(hex(thinq.outbox[1]), WRITE_F026_MIXED_INTENSIVE)
     })
 
+    test('start() shows the staged program as the bridge holds it, not as HA last retained it', () => {
+        const { ha, dev } = makeDevice()
+        dev.start()
+        const props = ha.devices[DEVICE_ID].properties
+        // nothing staged yet: the program reads unknown, the rest the defaults a set or start would send
+        assert.equal(props.stage_program, 'None')
+        assert.equal(props.stage_spin, '1000')
+        assert.equal(props.stage_temp, 'Cold')
+        assert.equal(props.stage_rinse, 'Normal')
+        assert.equal(props.stage_soil, 'Normal')
+        assert.equal(props.stage_delay, 0)
+        assert.equal(props.stage_cc, '')
+    })
+
     test('staged option switches start out OFF', () => {
         const { ha, dev } = makeDevice()
         dev.start()
